@@ -1,0 +1,39 @@
+name: publish-bundle
+on:
+  workflow_dispatch:
+    inputs:
+      bundle_url:
+        description: "Source URL of the bundle zip"
+        required: true
+      build:
+        description: "Build number"
+        required: true
+      version:
+        description: "Hermes version"
+        required: true
+      sha256:
+        description: "Expected sha256 of the bundle"
+        required: true
+permissions:
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Download bundle (resumable, retried)
+        run: |
+          for i in 1 2 3 4 5; do
+            curl -L -C - --retry 5 --retry-delay 5 -o hermes-bundle-aarch64.zip "${{ inputs.bundle_url }}" && break || sleep 10
+          done
+          ls -la hermes-bundle-aarch64.zip
+      - name: Verify sha256
+        run: echo "${{ inputs.sha256 }}  hermes-bundle-aarch64.zip" | sha256sum -c -
+      - name: Create release and upload asset
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "build-${{ inputs.build }}" --repo "${{ github.repository }}" \
+            --title "Hermes engine build ${{ inputs.build }} (v${{ inputs.version }})" \
+            --notes "Engine bundle for the ZERO x Hermes Android app. The app downloads this file automatically on first launch." \
+            hermes-bundle-aarch64.zip
