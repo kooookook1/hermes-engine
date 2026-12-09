@@ -37,3 +37,46 @@ jobs:
             --title "Hermes engine build ${{ inputs.build }} (v${{ inputs.version }})" \
             --notes "Engine bundle for the ZERO x Hermes Android app. The app downloads this file automatically on first launch." \
             hermes-bundle-aarch64.zip
+      - name: Regenerate and commit manifest.json
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BUILD: ${{ inputs.build }}
+          VERSION: ${{ inputs.version }}
+          SHA256: ${{ inputs.sha256 }}
+        run: |
+          python3 - <<'PY'
+          import hashlib, json, os, zipfile
+          path = "hermes-bundle-aarch64.zip"
+          size = os.path.getsize(path)
+          chunk = 4194304
+          hashes = []
+          uncompressed = 0
+          with open(path, "rb") as f:
+              while True:
+                  block = f.read(chunk)
+                  if not block:
+                      break
+                  hashes.append(hashlib.sha256(block).hexdigest())
+          with zipfile.ZipFile(path) as z:
+              files = [i for i in z.infolist() if not i.is_dir()]
+              uncompressed = sum(i.file_size for i in files)
+          manifest = {
+              "build": int(os.environ["BUILD"]),
+              "version": os.environ["VERSION"],
+              "url": "https://github.com/" + os.environ["GITHUB_REPOSITORY"] + "/releases/download/build-" + os.environ["BUILD"] + "/hermes-bundle-aarch64.zip",
+              "sha256": os.environ["SHA256"],
+              "size": size,
+              "uncompressed_size": uncompressed,
+              "chunk_size": chunk,
+              "chunk_sha256": hashes,
+              "files": len(files),
+          }
+          with open("manifest.json", "w") as f:
+              json.dump(manifest, f)
+          print("manifest:", manifest["build"], len(hashes), "chunks,", len(files), "files")
+          PY
+          SHA=$(gh api "repos/${{ github.repository }}/contents/manifest.json" --jq .sha 2>/dev/null || echo "")
+          if [ -n "$SHA" ]; then EXTRA="--field sha=$SHA"; else EXTRA=""; fi
+          gh api --method PUT "repos/${{ github.repository }}/contents/manifest.json" \
+            --field message="Update engine manifest (build ${{ inputs.build }})" \
+            --field content="$(base64 -w0 manifest.json)" $EXTRA
